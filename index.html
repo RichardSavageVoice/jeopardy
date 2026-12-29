@@ -848,8 +848,9 @@
                 if (!this.enabled) return;
                 this.stopThinkMusic();
 
-                if (gameState.customThinkMusicDataUrl) {
-                    this.customThinkAudioEl = new Audio(gameState.customThinkMusicDataUrl);
+                const thinkUrl = gameState.customThinkMusicDataUrl || EMBEDDED_THINK_MUSIC_URL;
+		if (thinkUrl) {
+    		this.customThinkAudioEl = new Audio(thinkUrl);
                     this.customThinkAudioEl.volume = 0.85;
                     const elapsed = Math.max(0, 30 - remainingSeconds);
                     if (elapsed > 0.2) {
@@ -926,8 +927,9 @@
                 this.stopIntroTheme();
                 this.isIntroPlaying = true;
 
-                if (gameState.customMusicDataUrl) {
-                    this.customAudioEl = new Audio(gameState.customMusicDataUrl);
+                const titleUrl = gameState.customMusicDataUrl || EMBEDDED_TITLE_MUSIC_URL;
+		if (titleUrl) {
+    		this.customAudioEl = new Audio(titleUrl);
                     this.customAudioEl.loop = shouldLoop;
                     this.customAudioEl.volume = 0.85;
                     if (!shouldLoop) {
@@ -1023,7 +1025,9 @@
         // =========================================================================
         // 2. DEFAULT ESL SAMPLE DATA (Jeopardy!, Double Jeopardy! & Final Jeopardy!)
         // =========================================================================
-        const DEFAULT_GAME_STATE = {
+        const EMBEDDED_TITLE_MUSIC_URL = 'jeopardytitle.mp3';
+	const EMBEDDED_THINK_MUSIC_URL = 'jeopardythink.mp3';
+	const DEFAULT_GAME_STATE = {
             currentRoundIndex: 0,
             activeCategoryIndex: 0,
             activeTeamId: 'team-1',
@@ -1031,10 +1035,10 @@
             buzzedInPlayerName: '',
             buzzerLocked: false,
             stageMode: 'TITLE_CARD',
-            customMusicDataUrl: null,
-            customMusicName: '',
-            customThinkMusicDataUrl: null,
-            customThinkMusicName: '',
+            customMusicDataUrl: EMBEDDED_TITLE_MUSIC_URL,
+            customMusicName: 'jeopardytitle.mp3',
+            customThinkMusicDataUrl: EMBEDDED_THINK_MUSIC_URL,
+            customThinkMusicName: 'jeopardythink.mp3',
             activeClue: null,
             fjStep: 'CATEGORY',
             fjSeconds: 30,
