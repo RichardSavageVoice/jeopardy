@@ -2733,6 +2733,8 @@
                 return;
             }
 
+            let syncRetryTimer = null;
+
             const connectToHost = () => {
                 try {
                     studentConn = studentPeer.connect(`jeop-esl-${roomCode}`, { reliable: true });
@@ -2746,15 +2748,42 @@
                     badge.textContent = '● Connected';
                     badge.className = 'px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300 text-xs font-bold';
                     try { studentConn.send({ type: 'REQUEST_SYNC' }); } catch (e) {}
+
+                    // Keep requesting sync every 1.5s until the team list arrives
+                    if (syncRetryTimer) clearInterval(syncRetryTimer);
+                    syncRetryTimer = setInterval(() => {
+                        const sel = document.getElementById('phone-team-select');
+                        const hasTeams = sel && sel.options.length > 0 && sel.options[0].value !== '';
+                        if (hasTeams || !studentConn || !studentConn.open) {
+                            clearInterval(syncRetryTimer);
+                            syncRetryTimer = null;
+                            return;
+                        }
+                        try { studentConn.send({ type: 'REQUEST_SYNC' }); } catch (e) {}
+                    }, 1500);
                 });
 
                 studentConn.on('data', (data) => {
                     if (data && data.type === 'SYNC_BUZZER') {
+                        if (syncRetryTimer) {
+                            clearInterval(syncRetryTimer);
+                            syncRetryTimer = null;
+                        }
                         renderStudentPhoneUI(data);
                     }
                 });
 
+                studentConn.on('error', (err) => {
+                    const badge = document.getElementById('phone-conn-badge');
+                    badge.textContent = 'Conn Error: ' + (err && err.type ? err.type : 'retry');
+                    badge.className = 'px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400 text-rose-300 text-xs font-bold';
+                });
+
                 studentConn.on('close', () => {
+                    if (syncRetryTimer) {
+                        clearInterval(syncRetryTimer);
+                        syncRetryTimer = null;
+                    }
                     const badge = document.getElementById('phone-conn-badge');
                     badge.textContent = 'Reconnecting...';
                     badge.className = 'px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400 text-amber-300 text-xs font-bold';
@@ -2764,6 +2793,11 @@
             };
 
             studentPeer.on('open', connectToHost);
+            studentPeer.on('error', (err) => {
+                const badge = document.getElementById('phone-conn-badge');
+                badge.textContent = 'Peer Error: ' + (err && err.type ? err.type : 'offline');
+                badge.className = 'px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400 text-rose-300 text-xs font-bold';
+            });
             studentPeer.on('disconnected', () => {
                 if (studentPeer && !studentPeer.destroyed) {
                     try { studentPeer.reconnect(); } catch (e) {}
