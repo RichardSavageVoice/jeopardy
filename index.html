@@ -137,6 +137,10 @@
                     Launch Student Display (Monitor 2)
                 </button>
 
+                <button onclick="toggleMiniDisplayPreview()" id="toggle-mini-preview-btn" class="px-3 py-2 rounded-lg bg-indigo-950 hover:bg-indigo-900 border border-cyan-500/50 text-cyan-200 text-xs font-bold transition cursor-pointer">
+                    👁 Hide Mini Screen
+                </button>
+
                 <button onclick="toggleTeacherAudio()" id="teacher-audio-btn" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
                     <span id="teacher-audio-icon">🔊</span>
                     <span id="teacher-audio-label">Audio: ON</span>
@@ -376,7 +380,7 @@
                                             Reset Default
                                         </button>
                                     </div>
-                                    <div id="custom-music-status" class="text-[10px] text-slate-400 truncate">Using built-in synth theme</div>
+                                    <div id="custom-music-status" class="text-[10px] text-emerald-400/90 truncate">Using embedded Jeopardy! Title MP3</div>
                                 </div>
                                 <button onclick="returnToMainBoard()" class="w-full py-2 px-3 rounded-lg bg-blue-900/85 hover:bg-blue-800 border border-blue-600 text-left text-xs font-bold text-white flex items-center justify-between cursor-pointer">
                                     <span>📺 Main Jeopardy! Board</span>
@@ -442,15 +446,33 @@
                 </section>
             </div>
         </main>
+
+        <!-- Permanent Mini Student Display Mirror (Scroll down below the workspace) -->
+        <section id="mini-display-preview-container" class="max-w-[1680px] w-full mx-auto px-4 pb-8">
+            <div class="bg-slate-900 border-2 border-cyan-500/40 rounded-2xl overflow-hidden shadow-2xl">
+                <div class="bg-slate-950 px-4 py-2 border-b border-slate-800 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                        <span class="font-broadcast font-black text-xs uppercase tracking-wider text-cyan-300">Live Student Screen Mirror</span>
+                    </div>
+                    <span class="text-[11px] text-slate-400 font-medium">Auto-synced with Monitor 2 (#display)</span>
+                </div>
+                <!-- 16:9 Scaled Viewport mirroring #display (1280x720 scaled cleanly) -->
+                <div class="relative w-full aspect-video bg-[#020545] overflow-hidden">
+                    <iframe id="mini-display-iframe" class="absolute top-0 left-0 w-[1280px] h-[720px] border-0 origin-top-left pointer-events-none"
+                        style="transform: scale(0.6);" title="Live Student Display Preview"></iframe>
+                </div>
+            </div>
+        </section>
     </div>
 
     <!-- ===================================================================== -->
     <!-- VIEW 2: STUDENT PUBLIC DISPLAY (#display on Monitor 2)                -->
     <!-- ===================================================================== -->
-    <div id="display-view" class="hidden min-h-screen w-full jeopardy-stage text-white flex flex-col justify-between p-4 md:p-6 relative overflow-hidden">
+    <div id="display-view" class="hidden h-screen w-full jeopardy-stage text-white flex flex-col justify-between p-4 md:p-6 relative overflow-hidden">
 
         <!-- Top Bar: Branding, Round Badge & Audio Enabler -->
-        <header class="flex items-center justify-between z-20 mb-2">
+        <header class="flex items-center justify-between z-20 mb-2 shrink-0">
             <div class="flex items-center gap-3">
                 <div class="px-5 py-1.5 rounded-xl bg-gradient-to-r from-[#050b9e] via-[#0915d6] to-[#050b9e] border-2 border-amber-400/80 shadow-[0_0_25px_rgba(6,12,233,0.7)]">
                     <span class="font-jeopardy-logo font-black tracking-[0.12em] text-lg md:text-2xl text-amber-300 drop-shadow-[2px_2px_0_#000]">JEOPARDY!</span>
@@ -474,7 +496,7 @@
         </header>
 
         <!-- Center Stage -->
-        <main class="flex-1 flex flex-col items-center justify-center my-2 z-10 max-w-[1650px] w-full mx-auto">
+        <main class="flex-1 flex flex-col items-center justify-center my-1 z-10 max-w-[1650px] w-full mx-auto min-h-0 overflow-hidden">
 
             <!-- MODE A: JEOPARDY! TITLE LOGO SCREEN -->
             <div id="stage-title-card" class="flex flex-col items-center justify-center text-center py-8">
@@ -489,7 +511,7 @@
             </div>
 
             <!-- MODE B: MAIN JEOPARDY! CATEGORY & CLUE GRID -->
-            <div id="stage-jeopardy-board" class="hidden w-full h-full flex flex-col justify-center">
+            <div id="stage-jeopardy-board" class="hidden w-full flex flex-col justify-start">
                 <div id="display-jeopardy-grid" class="w-full grid gap-2 md:gap-3">
                     <!-- Columns & Clue Tiles rendered dynamically -->
                 </div>
@@ -849,15 +871,15 @@
                 this.stopThinkMusic();
 
                 const thinkUrl = gameState.customThinkMusicDataUrl || EMBEDDED_THINK_MUSIC_URL;
-		if (thinkUrl) {
-    		this.customThinkAudioEl = new Audio(thinkUrl);
+                if (thinkUrl) {
+                    this.customThinkAudioEl = new Audio(thinkUrl);
                     this.customThinkAudioEl.volume = 0.85;
                     const elapsed = Math.max(0, 30 - remainingSeconds);
                     if (elapsed > 0.2) {
                         this.customThinkAudioEl.currentTime = elapsed;
                     }
                     this.customThinkAudioEl.play().catch(err => {
-                        console.warn('Custom Think! audio playback blocked until user clicks Student Display:', err);
+                        console.warn('Think! audio playback blocked until user clicks Student Display:', err);
                     });
                     return;
                 }
@@ -921,15 +943,15 @@
                 }
             }
 
-            // Upbeat Jeopardy! Title Theme (Plays once or loops seamlessly; supports custom MP3)
+            // Upbeat Jeopardy! Title Theme (Plays once or loops seamlessly; supports embedded/custom MP3)
             playIntroTheme(shouldLoop = true) {
                 if (!this.enabled) return;
                 this.stopIntroTheme();
                 this.isIntroPlaying = true;
 
                 const titleUrl = gameState.customMusicDataUrl || EMBEDDED_TITLE_MUSIC_URL;
-		if (titleUrl) {
-    		this.customAudioEl = new Audio(titleUrl);
+                if (titleUrl) {
+                    this.customAudioEl = new Audio(titleUrl);
                     this.customAudioEl.loop = shouldLoop;
                     this.customAudioEl.volume = 0.85;
                     if (!shouldLoop) {
@@ -938,7 +960,7 @@
                         };
                     }
                     this.customAudioEl.play().catch(err => {
-                        console.warn('Custom audio playback blocked until user clicks Student Display:', err);
+                        console.warn('Title audio playback blocked until user clicks Student Display:', err);
                     });
                     return;
                 }
@@ -1025,9 +1047,10 @@
         // =========================================================================
         // 2. DEFAULT ESL SAMPLE DATA (Jeopardy!, Double Jeopardy! & Final Jeopardy!)
         // =========================================================================
-        const EMBEDDED_TITLE_MUSIC_URL = 'jeopardytitle.mp3';
-	const EMBEDDED_THINK_MUSIC_URL = 'jeopardythink.mp3';
-	const DEFAULT_GAME_STATE = {
+        const EMBEDDED_TITLE_MUSIC_URL = 'https://static.wixstatic.com/mp3/19d4cc_18b4c9f4882348559abfc8470b9561e0.mp3';
+        const EMBEDDED_THINK_MUSIC_URL = 'https://static.wixstatic.com/mp3/19d4cc_a7610c886ca84869b49fd55f1d8bc688.mp3';
+
+        const DEFAULT_GAME_STATE = {
             currentRoundIndex: 0,
             activeCategoryIndex: 0,
             activeTeamId: 'team-1',
@@ -1036,10 +1059,9 @@
             buzzerLocked: false,
             stageMode: 'TITLE_CARD',
             customMusicDataUrl: EMBEDDED_TITLE_MUSIC_URL,
-            customMusicName: 'jeopardytitle.mp3',
+            customMusicName: 'Embedded Jeopardy! Title MP3',
             customThinkMusicDataUrl: EMBEDDED_THINK_MUSIC_URL,
-            customThinkMusicName: 'jeopardythink.mp3',
-            activeClue: null,
+            customThinkMusicName: 'Embedded Jeopardy! Think! MP3',
             fjStep: 'CATEGORY',
             fjSeconds: 30,
             teams: [
@@ -1302,6 +1324,38 @@
                 renderTeacherPanel();
             }
         }
+
+        function initMiniDisplayPreview() {
+            const iframe = document.getElementById('mini-display-iframe');
+            if (iframe && !iframe.src) {
+                iframe.src = window.location.href.split('#')[0] + '#display';
+            }
+            updateMiniPreviewScale();
+        }
+
+        function updateMiniPreviewScale() {
+            const container = document.getElementById('mini-display-preview-container');
+            const iframe = document.getElementById('mini-display-iframe');
+            if (!container || !iframe || container.classList.contains('hidden')) return;
+            const scale = container.clientWidth / 1280;
+            iframe.style.transform = `scale(${scale.toFixed(4)})`;
+        }
+
+        function toggleMiniDisplayPreview() {
+            const container = document.getElementById('mini-display-preview-container');
+            const btn = document.getElementById('toggle-mini-preview-btn');
+            if (!container) return;
+            const willHide = !container.classList.contains('hidden');
+            container.classList.toggle('hidden', willHide);
+            if (btn) {
+                btn.textContent = willHide ? '👁 Show Mini Screen' : '👁 Hide Mini Screen';
+            }
+            if (!willHide) {
+                initMiniDisplayPreview();
+            }
+        }
+
+        window.addEventListener('resize', updateMiniPreviewScale);
 
         function openStudentWindow() {
             const url = window.location.href.split('#')[0] + '#display';
@@ -1952,28 +2006,30 @@
                 const isSelected = team.id === gameState.activeTeamId;
                 const isBuzzed = team.id === gameState.buzzedInTeamId;
                 const card = document.createElement('div');
-                card.className = `p-2.5 rounded-xl border transition ${
+                card.className = `p-2.5 rounded-xl border transition cursor-pointer ${
                     isBuzzed
                     ? 'bg-rose-950/80 border-rose-400 shadow-[0_0_15px_rgba(244,63,94,0.4)]'
                     : isSelected
                         ? 'bg-blue-950/60 border-amber-400'
-                        : 'bg-slate-950/70 border-slate-800'
+                        : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
                 }`;
+                card.onclick = () => setActiveTeam(team.id);
+                card.title = `Click to select ${team.name} as the active team`;
 
                 card.innerHTML = `
                     <div class="flex items-center justify-between gap-2 mb-2">
                         <div class="flex items-center gap-1.5 min-w-0">
                             ${isBuzzed ? '<span class="text-xs animate-bounce">🔔</span>' : ''}
-                            <input type="text" value="${escapeHTML(team.name)}" onchange="updateTeamName('${team.id}', this.value)"
+                            <input type="text" value="${escapeHTML(team.name)}" onclick="event.stopPropagation()" onchange="updateTeamName('${team.id}', this.value)"
                                 class="bg-transparent border-b border-transparent hover:border-slate-600 focus:border-amber-400 text-xs font-black text-white focus:outline-none w-28">
                         </div>
-                        <div class="flex items-center gap-1">
+                        <div class="flex items-center gap-1" onclick="event.stopPropagation()">
                             <span class="text-xs text-slate-400">$</span>
                             <input type="number" value="${team.score}" onchange="updateTeamScore('${team.id}', this.value)"
                                 class="w-16 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-xs font-black text-center ${team.score < 0 ? 'text-rose-400' : 'text-amber-300'}">
                         </div>
                     </div>
-                    <div class="flex items-center justify-between gap-1">
+                    <div class="flex items-center justify-between gap-1" onclick="event.stopPropagation()">
                         <div class="flex gap-1">
                             <button onclick="adjustTeamScore('${team.id}', -200)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold cursor-pointer">-200</button>
                             <button onclick="adjustTeamScore('${team.id}', 200)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold cursor-pointer">+200</button>
@@ -2084,24 +2140,24 @@
 
         function clearCustomMusic() {
             soundFX.stopIntroTheme();
-            gameState.customMusicDataUrl = null;
-            gameState.customMusicName = '';
+            gameState.customMusicDataUrl = EMBEDDED_TITLE_MUSIC_URL;
+            gameState.customMusicName = 'Embedded Jeopardy! Title MP3';
             saveAndBroadcastState({ type: 'STOP_INTRO' });
             updateCustomMusicUI();
-            showToast('Reverted to built-in synth theme.');
+            showToast('Reverted to embedded Jeopardy! Title MP3.');
         }
 
         function updateCustomMusicUI() {
             const statusEl = document.getElementById('custom-music-status');
             const clearBtn = document.getElementById('clear-custom-music-btn');
             if (statusEl && clearBtn) {
-                if (gameState.customMusicName) {
+                if (gameState.customMusicName && gameState.customMusicDataUrl !== EMBEDDED_TITLE_MUSIC_URL) {
                     statusEl.textContent = `Custom: ${gameState.customMusicName}`;
                     statusEl.className = 'text-[10px] text-emerald-400 font-semibold truncate';
                     clearBtn.classList.remove('hidden');
                 } else {
-                    statusEl.textContent = 'Using built-in synth theme';
-                    statusEl.className = 'text-[10px] text-slate-400 truncate';
+                    statusEl.textContent = 'Using embedded Jeopardy! Title MP3';
+                    statusEl.className = 'text-[10px] text-emerald-400/90 truncate';
                     clearBtn.classList.add('hidden');
                 }
             }
@@ -2143,144 +2199,39 @@
 
         function clearCustomThinkMusic() {
             soundFX.stopThinkMusic();
-            gameState.customThinkMusicDataUrl = null;
-            gameState.customThinkMusicName = '';
+            gameState.customThinkMusicDataUrl = EMBEDDED_THINK_MUSIC_URL;
+            gameState.customThinkMusicName = 'Embedded Jeopardy! Think! MP3';
             saveAndBroadcastState({ type: 'STOP_FJ_THINK' });
             updateCustomMusicUI();
-            showToast('Reverted to built-in Think! synth.');
+            showToast('Reverted to embedded Jeopardy! Think! MP3.');
         }
 
-        function broadcastSfx(sfx) {
-            saveAndBroadcastState({ type: sfx === 'DAILY_DOUBLE' ? 'DAILY_DOUBLE_SPLASH' : 'TIME_UP' });
-        }
-
-        // =========================================================================
-        // 9. STUDENT PUBLIC DISPLAY RENDERING
-        // =========================================================================
-        function executeDisplayAction(action) {
-            if (!action) return;
-            if (action.type === 'PLAY_INTRO') {
-                soundFX.playIntroTheme(action.loop !== false);
-            } else if (action.type === 'STOP_INTRO') {
-                soundFX.stopIntroTheme();
-            } else if (action.type === 'STAGE_MODE_CHANGED') {
-                if (action.mode !== 'TITLE_CARD') soundFX.stopIntroTheme();
-            } else if (action.type === 'DAILY_DOUBLE_SPLASH') {
-                soundFX.stopIntroTheme();
-                soundFX.playDailyDouble();
-            } else if (action.type === 'SHOW_CLUE') {
-                soundFX.stopIntroTheme();
-            } else if (action.type === 'CORRECT_DING') {
-                soundFX.playCorrectDing();
-            } else if (action.type === 'STUDENT_BUZZ') {
-                soundFX.playStudentBuzz();
-            } else if (action.type === 'TIME_UP') {
-                soundFX.stopThinkMusic();
-                soundFX.playTimeUpBeeps();
-            } else if (action.type === 'START_FJ_THINK') {
-                soundFX.stopIntroTheme();
-                soundFX.playThinkMusic(action.remaining || 30);
-            } else if (action.type === 'STOP_FJ_THINK') {
-                soundFX.stopThinkMusic();
-            }
-        }
-
-        function renderStudentDisplay() {
-            const round = gameState.rounds[gameState.currentRoundIndex] || gameState.rounds[0];
-
-            const badge = document.getElementById('display-round-badge');
-            if (badge && round) {
-                const names = {
-                    JEOPARDY: 'JEOPARDY! ROUND',
-                    DOUBLE_JEOPARDY: 'DOUBLE JEOPARDY!',
-                    FINAL_JEOPARDY: 'FINAL JEOPARDY!'
-                };
-                badge.textContent = names[round.type] || round.title;
-            }
-
-            const titleCard = document.getElementById('stage-title-card');
-            const boardStage = document.getElementById('stage-jeopardy-board');
-            const clueStage = document.getElementById('stage-clue-card');
-            const fjStage = document.getElementById('stage-final-jeopardy');
-
-            titleCard.classList.add('hidden');
-            boardStage.classList.add('hidden');
-            clueStage.classList.add('hidden');
-            fjStage.classList.add('hidden');
-
-            if (gameState.stageMode === 'TITLE_CARD') {
-                titleCard.classList.remove('hidden');
-            } else if (gameState.stageMode === 'CLUE_CARD' && gameState.activeClue) {
-                clueStage.classList.remove('hidden');
-                renderClueCardDisplay(gameState.activeClue);
-            } else if (gameState.stageMode === 'FINAL_JEOPARDY' || (round && round.type === 'FINAL_JEOPARDY')) {
-                fjStage.classList.remove('hidden');
-                renderFinalJeopardyDisplay(round);
-            } else {
-                boardStage.classList.remove('hidden');
-                renderJeopardyBoardGrid(round);
-            }
-
-            renderDisplayTeams();
-        }
-
-        function renderJeopardyBoardGrid(round) {
-            const grid = document.getElementById('display-jeopardy-grid');
-            if (!grid || !round) return;
-            grid.innerHTML = '';
-
-            const cats = round.categories || [];
-            const colsCount = Math.max(1, cats.length);
-            grid.style.gridTemplateColumns = `repeat(${colsCount}, minmax(0, 1fr))`;
-
-            cats.forEach(cat => {
-                const col = document.createElement('div');
-                col.className = 'flex flex-col gap-2 md:gap-2.5';
-
-                // Category Header Box
-                const header = document.createElement('div');
-                header.className = 'jeop-category-box h-20 md:h-24 rounded-xl px-2 flex items-center justify-center text-center';
-                header.innerHTML = `<span class="font-broadcast font-black text-xs sm:text-sm md:text-lg lg:text-xl text-white uppercase leading-tight">${escapeHTML(cat.title)}</span>`;
-                col.appendChild(header);
-
-                // Clue Tiles
-                const clues = [...(cat.clues || [])].sort((a, b) => a.value - b.value);
-                clues.forEach(clue => {
-                    const tile = document.createElement('div');
-                    if (clue.used) {
-                        tile.className = 'jeop-clue-used h-16 md:h-20 rounded-xl';
-                    } else {
-                        tile.className = 'jeop-clue-tile h-16 md:h-20 rounded-xl flex items-center justify-center';
-                        tile.innerHTML = `<span class="font-dollar font-bold text-3xl sm:text-4xl md:text-5xl text-amber-400">$${clue.value}</span>`;
-                    }
-                    col.appendChild(tile);
-                });
-
-                grid.appendChild(col);
-            });
-        }
-
-        function renderClueCardDisplay(ac) {
-            const ddSplash = document.getElementById('display-dd-splash');
-            const promptCard = document.getElementById('display-clue-prompt-card');
-
-            if (ac.isDailyDouble && ac.ddStep === 'SPLASH') {
-                ddSplash.classList.remove('hidden');
-                promptCard.classList.add('hidden');
-                document.getElementById('display-dd-wager-badge').textContent = `WAGER: $${ac.ddWager}`;
-            } else {
-                ddSplash.classList.add('hidden');
-                promptCard.classList.remove('hidden');
-                const val = ac.isDailyDouble ? ac.ddWager : ac.value;
-                document.getElementById('display-clue-header').textContent = `${ac.catTitle} • $${val}`;
-                document.getElementById('display-clue-text').textContent = ac.prompt;
-
-                const respBox = document.getElementById('display-clue-response-box');
-                if (ac.showResponse) {
-                    respBox.classList.remove('hidden');
-                    respBox.textContent = ac.response;
+        function updateCustomMusicUI() {
+            const statusEl = document.getElementById('custom-music-status');
+            const clearBtn = document.getElementById('clear-custom-music-btn');
+            if (statusEl && clearBtn) {
+                if (gameState.customMusicName && gameState.customMusicDataUrl !== EMBEDDED_TITLE_MUSIC_URL) {
+                    statusEl.textContent = `Custom: ${gameState.customMusicName}`;
+                    statusEl.className = 'text-[10px] text-emerald-400 font-semibold truncate';
+                    clearBtn.classList.remove('hidden');
                 } else {
-                    respBox.classList.add('hidden');
+                    statusEl.textContent = 'Using embedded Jeopardy! Title MP3';
+                    statusEl.className = 'text-[10px] text-emerald-400/90 truncate';
+                    clearBtn.classList.add('hidden');
+                }
+            }
+
+            const thinkStatusEl = document.getElementById('custom-think-music-status');
+            const thinkClearBtn = document.getElementById('clear-custom-think-music-btn');
+            if (thinkStatusEl && thinkClearBtn) {
+                if (gameState.customThinkMusicName && gameState.customThinkMusicDataUrl !== EMBEDDED_THINK_MUSIC_URL) {
+                    thinkStatusEl.textContent = `Custom: ${gameState.customThinkMusicName}`;
+                    thinkStatusEl.className = 'text-[10px] text-emerald-400 font-semibold truncate';
+                    thinkClearBtn.classList.remove('hidden');
+                } else {
+                    thinkStatusEl.textContent = 'Using embedded Jeopardy! Think! MP3';
+                    thinkStatusEl.className = 'text-[10px] text-emerald-400/90 truncate';
+                    thinkClearBtn.classList.add('hidden');
                 }
             }
         }
@@ -2374,6 +2325,33 @@
         // =========================================================================
         // 10. PEERJS QR-CODE MOBILE BUZZER HOST & STUDENT CLIENT
         // =========================================================================
+        // Shared STUN + TURN relay config so buzzers work across different networks
+        // (e.g., laptop on school Wi-Fi and students' phones on 4G/5G mobile data)
+        const PEER_CONFIG = {
+            debug: 0,
+            config: {
+                iceServers: [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' },
+                    {
+                        urls: 'turn:openrelay.metered.ca:80',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    },
+                    {
+                        urls: 'turn:openrelay.metered.ca:443',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    },
+                    {
+                        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    }
+                ]
+            }
+        };
+
         function updateHostServerBadge(status, text) {
             const badge = document.getElementById('host-server-status-badge');
             if (!badge) return;
@@ -2404,7 +2382,7 @@
 
             updateHostServerBadge('CONNECTING', 'Connecting...');
             try {
-                hostPeer = new Peer(peerId, { debug: 0 });
+                hostPeer = new Peer(peerId, PEER_CONFIG);
             } catch (err) {
                 updateHostServerBadge('OFFLINE', 'Preview Sandbox');
                 return;
@@ -2639,7 +2617,7 @@
 
             if (studentPeer && !studentPeer.destroyed) return;
             try {
-                studentPeer = new Peer({ debug: 0 });
+                studentPeer = new Peer(PEER_CONFIG);
             } catch (err) {
                 document.getElementById('phone-conn-badge').textContent = 'Sandbox Blocked';
                 return;
