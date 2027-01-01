@@ -2532,6 +2532,10 @@
                 });
 
                 conn.on('data', (msg) => {
+                    if (msg && msg.type === 'REQUEST_SYNC') {
+                        try { conn.send(buildPhoneSyncPayload()); } catch (e) {}
+                        return;
+                    }
                     if (msg && msg.type === 'BUZZ' && !gameState.buzzerLocked) {
                         const team = gameState.teams.find(t => t.id === msg.teamId);
                         if (!team) return;
@@ -2741,6 +2745,7 @@
                     const badge = document.getElementById('phone-conn-badge');
                     badge.textContent = '● Connected';
                     badge.className = 'px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300 text-xs font-bold';
+                    try { studentConn.send({ type: 'REQUEST_SYNC' }); } catch (e) {}
                 });
 
                 studentConn.on('data', (data) => {
