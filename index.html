@@ -1322,6 +1322,7 @@
                 teacherEl.classList.remove('hidden');
                 document.title = 'JEOPARDY! — Teacher Controller';
                 renderTeacherPanel();
+                setTimeout(initMiniDisplayPreview, 150);
             }
         }
 
@@ -2206,32 +2207,137 @@
             showToast('Reverted to embedded Jeopardy! Think! MP3.');
         }
 
-        function updateCustomMusicUI() {
-            const statusEl = document.getElementById('custom-music-status');
-            const clearBtn = document.getElementById('clear-custom-music-btn');
-            if (statusEl && clearBtn) {
-                if (gameState.customMusicName && gameState.customMusicDataUrl !== EMBEDDED_TITLE_MUSIC_URL) {
-                    statusEl.textContent = `Custom: ${gameState.customMusicName}`;
-                    statusEl.className = 'text-[10px] text-emerald-400 font-semibold truncate';
-                    clearBtn.classList.remove('hidden');
-                } else {
-                    statusEl.textContent = 'Using embedded Jeopardy! Title MP3';
-                    statusEl.className = 'text-[10px] text-emerald-400/90 truncate';
-                    clearBtn.classList.add('hidden');
-                }
+        function broadcastSfx(sfx) {
+            saveAndBroadcastState({ type: sfx === 'DAILY_DOUBLE' ? 'DAILY_DOUBLE_SPLASH' : 'TIME_UP' });
+        }
+
+        // =========================================================================
+        // 9. STUDENT PUBLIC DISPLAY RENDERING
+        // =========================================================================
+        function executeDisplayAction(action) {
+            if (!action) return;
+            if (action.type === 'PLAY_INTRO') {
+                soundFX.playIntroTheme(action.loop !== false);
+            } else if (action.type === 'STOP_INTRO') {
+                soundFX.stopIntroTheme();
+            } else if (action.type === 'STAGE_MODE_CHANGED') {
+                if (action.mode !== 'TITLE_CARD') soundFX.stopIntroTheme();
+            } else if (action.type === 'DAILY_DOUBLE_SPLASH') {
+                soundFX.stopIntroTheme();
+                soundFX.playDailyDouble();
+            } else if (action.type === 'SHOW_CLUE') {
+                soundFX.stopIntroTheme();
+            } else if (action.type === 'CORRECT_DING') {
+                soundFX.playCorrectDing();
+            } else if (action.type === 'STUDENT_BUZZ') {
+                soundFX.playStudentBuzz();
+            } else if (action.type === 'TIME_UP') {
+                soundFX.stopThinkMusic();
+                soundFX.playTimeUpBeeps();
+            } else if (action.type === 'START_FJ_THINK') {
+                soundFX.stopIntroTheme();
+                soundFX.playThinkMusic(action.remaining || 30);
+            } else if (action.type === 'STOP_FJ_THINK') {
+                soundFX.stopThinkMusic();
+            }
+        }
+
+        function renderStudentDisplay() {
+            const round = gameState.rounds[gameState.currentRoundIndex] || gameState.rounds[0];
+
+            const badge = document.getElementById('display-round-badge');
+            if (badge && round) {
+                const names = {
+                    JEOPARDY: 'JEOPARDY! ROUND',
+                    DOUBLE_JEOPARDY: 'DOUBLE JEOPARDY!',
+                    FINAL_JEOPARDY: 'FINAL JEOPARDY!'
+                };
+                badge.textContent = names[round.type] || round.title;
             }
 
-            const thinkStatusEl = document.getElementById('custom-think-music-status');
-            const thinkClearBtn = document.getElementById('clear-custom-think-music-btn');
-            if (thinkStatusEl && thinkClearBtn) {
-                if (gameState.customThinkMusicName && gameState.customThinkMusicDataUrl !== EMBEDDED_THINK_MUSIC_URL) {
-                    thinkStatusEl.textContent = `Custom: ${gameState.customThinkMusicName}`;
-                    thinkStatusEl.className = 'text-[10px] text-emerald-400 font-semibold truncate';
-                    thinkClearBtn.classList.remove('hidden');
+            const titleCard = document.getElementById('stage-title-card');
+            const boardStage = document.getElementById('stage-jeopardy-board');
+            const clueStage = document.getElementById('stage-clue-card');
+            const fjStage = document.getElementById('stage-final-jeopardy');
+
+            titleCard.classList.add('hidden');
+            boardStage.classList.add('hidden');
+            clueStage.classList.add('hidden');
+            fjStage.classList.add('hidden');
+
+            if (gameState.stageMode === 'TITLE_CARD') {
+                titleCard.classList.remove('hidden');
+            } else if (gameState.stageMode === 'CLUE_CARD' && gameState.activeClue) {
+                clueStage.classList.remove('hidden');
+                renderClueCardDisplay(gameState.activeClue);
+            } else if (gameState.stageMode === 'FINAL_JEOPARDY' || (round && round.type === 'FINAL_JEOPARDY')) {
+                fjStage.classList.remove('hidden');
+                renderFinalJeopardyDisplay(round);
+            } else {
+                boardStage.classList.remove('hidden');
+                renderJeopardyBoardGrid(round);
+            }
+
+            renderDisplayTeams();
+        }
+
+        function renderJeopardyBoardGrid(round) {
+            const grid = document.getElementById('display-jeopardy-grid');
+            if (!grid || !round) return;
+            grid.innerHTML = '';
+
+            const cats = round.categories || [];
+            const colsCount = Math.max(1, cats.length);
+            grid.style.gridTemplateColumns = `repeat(${colsCount}, minmax(0, 1fr))`;
+
+            cats.forEach(cat => {
+                const col = document.createElement('div');
+                col.className = 'flex flex-col gap-2 md:gap-2.5';
+
+                // Category Header Box
+                const header = document.createElement('div');
+                header.className = 'jeop-category-box h-20 md:h-24 rounded-xl px-2 flex items-center justify-center text-center';
+                header.innerHTML = `<span class="font-broadcast font-black text-xs sm:text-sm md:text-lg lg:text-xl text-white uppercase leading-tight">${escapeHTML(cat.title)}</span>`;
+                col.appendChild(header);
+
+                // Clue Tiles
+                const clues = [...(cat.clues || [])].sort((a, b) => a.value - b.value);
+                clues.forEach(clue => {
+                    const tile = document.createElement('div');
+                    if (clue.used) {
+                        tile.className = 'jeop-clue-used h-16 md:h-20 rounded-xl';
+                    } else {
+                        tile.className = 'jeop-clue-tile h-16 md:h-20 rounded-xl flex items-center justify-center';
+                        tile.innerHTML = `<span class="font-dollar font-bold text-3xl sm:text-4xl md:text-5xl text-amber-400">$${clue.value}</span>`;
+                    }
+                    col.appendChild(tile);
+                });
+
+                grid.appendChild(col);
+            });
+        }
+
+        function renderClueCardDisplay(ac) {
+            const ddSplash = document.getElementById('display-dd-splash');
+            const promptCard = document.getElementById('display-clue-prompt-card');
+
+            if (ac.isDailyDouble && ac.ddStep === 'SPLASH') {
+                ddSplash.classList.remove('hidden');
+                promptCard.classList.add('hidden');
+                document.getElementById('display-dd-wager-badge').textContent = `WAGER: $${ac.ddWager}`;
+            } else {
+                ddSplash.classList.add('hidden');
+                promptCard.classList.remove('hidden');
+                const val = ac.isDailyDouble ? ac.ddWager : ac.value;
+                document.getElementById('display-clue-header').textContent = `${ac.catTitle} • $${val}`;
+                document.getElementById('display-clue-text').textContent = ac.prompt;
+
+                const respBox = document.getElementById('display-clue-response-box');
+                if (ac.showResponse) {
+                    respBox.classList.remove('hidden');
+                    respBox.textContent = ac.response;
                 } else {
-                    thinkStatusEl.textContent = 'Using embedded Jeopardy! Think! MP3';
-                    thinkStatusEl.className = 'text-[10px] text-emerald-400/90 truncate';
-                    thinkClearBtn.classList.add('hidden');
+                    respBox.classList.add('hidden');
                 }
             }
         }
