@@ -2428,30 +2428,14 @@
             });
         }
 
+       // =========================================================================
+        // 10. FIREBASE REALTIME DATABASE MOBILE BUZZER HOST & STUDENT CLIENT
         // =========================================================================
-        // 10. PEERJS QR-CODE MOBILE BUZZER HOST & STUDENT CLIENT
-        // =========================================================================
-        // Shared STUN + TURN relay config so buzzers work across different networks
-        // (e.g., laptop on school Wi-Fi and students' phones on 4G/5G mobile data)
-        const PEER_CONFIG = {
-            debug: 0,
-            config: {
-                iceServers: [
-                    { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' },
-                    {
-                        urls: 'turn:openrelay.metered.ca:443',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    },
-                    {
-                        urls: 'turns:openrelay.metered.ca:443?transport=tcp',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    }
-                ]
-            }
-        };
+        const FIREBASE_DB_URL = 'https://jeopardybuzzers-default-rtdb.europe-west1.firebasedatabase.app';
+        let fbHostEventSource = null;
+        let fbStudentEventSource = null;
+        let lastSeenBuzzTs = 0;
+        let lastSeenSubmissions = {};
 
         function updateHostServerBadge(status, text) {
             const badge = document.getElementById('host-server-status-badge');
@@ -2467,77 +2451,69 @@
         }
 
         function initHostBuzzerServer() {
-            if (typeof Peer === 'undefined') {
-                updateHostServerBadge('OFFLINE', 'PeerJS Unavailable');
-                return;
-            }
             if (!hostRoomCode) {
                 const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
                 hostRoomCode = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
             }
-            const peerId = `jeop-esl-${hostRoomCode}`;
 
-            if (hostPeer && !hostPeer.destroyed) {
-                return;
+            if (fbHostEventSource) {
+                try { fbHostEventSource.close(); } catch (e) {}
             }
 
             updateHostServerBadge('CONNECTING', 'Connecting...');
-            try {
-                hostPeer = new Peer(peerId, PEER_CONFIG);
-            } catch (err) {
-                updateHostServerBadge('OFFLINE', 'Preview Sandbox');
-                return;
-            }
 
-            hostPeer.on('open', () => {
+            // Push initial room state to Firebase
+            broadcastStateToPhones().then(() => {
                 updateHostServerBadge('ONLINE', '● Ready');
                 updateHostBuzzerModalUI();
+            }).catch(() => {
+                updateHostServerBadge('OFFLINE', 'Check Rules');
             });
 
-            hostPeer.on('disconnected', () => {
-                updateHostServerBadge('CONNECTING', 'Reconnecting...');
-                if (hostPeer && !hostPeer.destroyed) {
-                    try { hostPeer.reconnect(); } catch (e) {}
-                }
-            });
+            // Listen for real-time buzzes from students (any Wi-Fi or 4G/5G)
+            const roomStreamUrl = `${FIREBASE_DB_URL}/rooms/${hostRoomCode}.json`;
+            try {
+                fbHostEventSource = new EventSource(roomStreamUrl);
 
-            hostPeer.on('error', (err) => {
-                if (err && err.type === 'unavailable-id') {
-                    hostRoomCode = '';
-                    try { hostPeer.destroy(); } catch (e) {}
-                    hostPeer = null;
-                    initHostBuzzerServer();
-                    return;
-                }
-                updateHostServerBadge('OFFLINE', 'Retrying...');
-                if (hostReconnectTimer) clearTimeout(hostReconnectTimer);
-                hostReconnectTimer = setTimeout(() => {
-                    if (hostPeer && !hostPeer.destroyed && hostPeer.disconnected) {
-                        try { hostPeer.reconnect(); } catch (e) {}
-                    }
-                }, 4000);
-            });
-
-            hostPeer.on('connection', (conn) => {
-                hostConnections.push(conn);
-                updateHostConnectedCount();
-
-                conn.on('open', () => {
-                    conn.send(buildPhoneSyncPayload());
+                fbHostEventSource.addEventListener('put', (e) => {
+                    try {
+                        const msg = JSON.parse(e.data);
+                        handleHostFirebaseUpdate(msg.path, msg.data);
+                    } catch (err) {}
                 });
 
-                conn.on('data', (msg) => {
-                    if (msg && msg.type === 'REQUEST_SYNC') {
-                        try { conn.send(buildPhoneSyncPayload()); } catch (e) {}
-                        return;
-                    }
-                    if (msg && msg.type === 'BUZZ' && !gameState.buzzerLocked) {
-                        const team = gameState.teams.find(t => t.id === msg.teamId);
-                        if (!team) return;
+                fbHostEventSource.addEventListener('patch', (e) => {
+                    try {
+                        const msg = JSON.parse(e.data);
+                        handleHostFirebaseUpdate(msg.path, msg.data);
+                    } catch (err) {}
+                });
 
+                fbHostEventSource.onopen = () => {
+                    updateHostServerBadge('ONLINE', '● Ready');
+                };
+
+                fbHostEventSource.onerror = () => {
+                    updateHostServerBadge('CONNECTING', 'Reconnecting...');
+                };
+            } catch (err) {
+                updateHostServerBadge('OFFLINE', 'Connection Error');
+            }
+        }
+
+        function handleHostFirebaseUpdate(path, data) {
+            if (!data) return;
+
+            // Handle student buzzes
+            if (path === '/buzz' || (path === '/' && data.buzz)) {
+                const buzz = path === '/buzz' ? data : data.buzz;
+                if (buzz && buzz.ts && buzz.ts > lastSeenBuzzTs && !gameState.buzzerLocked) {
+                    lastSeenBuzzTs = buzz.ts;
+                    const team = gameState.teams.find(t => t.id === buzz.teamId);
+                    if (team) {
                         gameState.buzzerLocked = true;
                         gameState.buzzedInTeamId = team.id;
-                        gameState.buzzedInPlayerName = (msg.playerName || '').trim().slice(0, 20);
+                        gameState.buzzedInPlayerName = (buzz.playerName || '').trim().slice(0, 20);
                         gameState.activeTeamId = team.id;
 
                         soundFX.playStudentBuzz();
@@ -2545,27 +2521,42 @@
                         broadcastStateToPhones();
                         renderTeamsList();
                         showToast(`🔔 ${team.name} buzzed in first!`);
-                    } else if (msg && msg.type === 'SUBMIT_FINAL') {
-                        const team = gameState.teams.find(t => t.id === msg.teamId);
-                        if (!team) return;
+                    }
+                }
+            }
 
-                        team.fjWager = Math.max(0, parseInt(msg.wager, 10) || 0);
-                        team.fjDrawing = typeof msg.drawingDataUrl === 'string' ? msg.drawingDataUrl : null;
-                        team.fjSubmitted = true;
+            // Handle Final Jeopardy! handwriting submissions
+            if (path.startsWith('/finalSubmissions/') || (path === '/' && data.finalSubmissions)) {
+                const subs = path === '/' ? data.finalSubmissions : { [path.split('/').pop()]: data };
+                Object.keys(subs || {}).forEach(teamId => {
+                    const sub = subs[teamId];
+                    if (sub && sub.ts && (!lastSeenSubmissions[teamId] || sub.ts > lastSeenSubmissions[teamId])) {
+                        lastSeenSubmissions[teamId] = sub.ts;
+                        const team = gameState.teams.find(t => t.id === teamId);
+                        if (team) {
+                            team.fjWager = Math.max(0, parseInt(sub.wager, 10) || 0);
+                            team.fjDrawing = typeof sub.drawingDataUrl === 'string' ? sub.drawingDataUrl : null;
+                            team.fjSubmitted = true;
 
-                        soundFX.playCorrectDing();
-                        saveAndBroadcastState();
-                        broadcastStateToPhones();
-                        renderActiveRoundEditor();
-                        showToast(`✍️ ${team.name} locked in their Final Jeopardy! answer!`);
+                            soundFX.playCorrectDing();
+                            saveAndBroadcastState();
+                            broadcastStateToPhones();
+                            renderActiveRoundEditor();
+                            showToast(`✍️ ${team.name} locked in their Final Jeopardy! answer!`);
+                        }
                     }
                 });
+            }
 
-                conn.on('close', () => {
-                    hostConnections = hostConnections.filter(c => c !== conn);
-                    updateHostConnectedCount();
-                });
-            });
+            // Update connected count badge if phones ping presence
+            if (path.startsWith('/clients') || (path === '/' && data.clients)) {
+                const clientsObj = path === '/' ? data.clients : data;
+                const count = clientsObj ? Object.keys(clientsObj).length : 0;
+                const countEl = document.getElementById('host-connected-count');
+                const labelEl = document.getElementById('toolbar-buzzer-label');
+                if (countEl) countEl.textContent = count;
+                if (labelEl) labelEl.textContent = count > 0 ? `Buzzers (${count})` : 'Phone Buzzers';
+            }
         }
 
         function buildPhoneSyncPayload() {
@@ -2582,18 +2573,21 @@
                 })),
                 buzzerLocked: gameState.buzzerLocked,
                 buzzedInTeamId: gameState.buzzedInTeamId,
-                buzzedInTeamName: buzzedTeam ? buzzedTeam.name : ''
+                buzzedInTeamName: buzzedTeam ? buzzedTeam.name : '',
+                updatedAt: Date.now()
             };
         }
 
-        function broadcastStateToPhones() {
-            if (!hostConnections.length) return;
+        async function broadcastStateToPhones() {
+            if (!hostRoomCode) return;
             const payload = buildPhoneSyncPayload();
-            hostConnections.forEach(conn => {
-                if (conn.open) {
-                    try { conn.send(payload); } catch (e) {}
-                }
-            });
+            try {
+                await fetch(`${FIREBASE_DB_URL}/rooms/${hostRoomCode}/state.json`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+            } catch (err) {}
         }
 
         function clearMobileBuzzers() {
@@ -2602,15 +2596,17 @@
             gameState.buzzedInPlayerName = '';
             saveAndBroadcastState();
             broadcastStateToPhones();
+            // Clear the buzz trigger in Firebase
+            if (hostRoomCode) {
+                fetch(`${FIREBASE_DB_URL}/rooms/${hostRoomCode}/buzz.json`, { method: 'DELETE' }).catch(() => {});
+            }
             renderTeamsList();
             showToast('Buzzers unlocked & ready!');
         }
 
         function openBuzzerModal() {
-            if (!hostPeer || hostPeer.destroyed) {
+            if (!fbHostEventSource) {
                 initHostBuzzerServer();
-            } else if (hostPeer.disconnected) {
-                try { hostPeer.reconnect(); } catch (e) {}
             }
             updateHostBuzzerModalUI();
             document.getElementById('buzzer-host-modal').classList.remove('hidden');
@@ -2621,11 +2617,7 @@
         }
 
         function updateHostConnectedCount() {
-            const openCount = hostConnections.filter(c => c.open).length;
-            const countEl = document.getElementById('host-connected-count');
-            const labelEl = document.getElementById('toolbar-buzzer-label');
-            if (countEl) countEl.textContent = openCount;
-            if (labelEl) labelEl.textContent = openCount > 0 ? `Buzzers (${openCount})` : 'Phone Buzzers';
+            // Count is now updated automatically from Firebase /clients presence
         }
 
         function updateHostBuzzerModalUI() {
@@ -2651,9 +2643,8 @@
 
             if (codeEl) codeEl.textContent = hostRoomCode || '----';
             if (urlEl) {
-                urlEl.textContent = joinUrl || 'Host this HTML file on https:// (e.g., Netlify Drop) to generate a scannable QR code.';
+                urlEl.textContent = joinUrl || 'Host this HTML file on https:// to generate a scannable QR code.';
             }
-            updateHostConnectedCount();
 
             if (qrContainer) {
                 qrContainer.innerHTML = '';
@@ -2699,9 +2690,9 @@
                 return;
             }
             closeJoinBuzzerPrompt();
-            if (studentPeer && !studentPeer.destroyed) {
-                try { studentPeer.destroy(); } catch (e) {}
-                studentPeer = null;
+            if (fbStudentEventSource) {
+                try { fbStudentEventSource.close(); } catch (e) {}
+                fbStudentEventSource = null;
             }
             window.location.hash = `#buzzer?room=${code}`;
             isBuzzerMode = true;
@@ -2709,101 +2700,75 @@
         }
 
         // Student Phone Client Logic (#buzzer?room=XXXX)
+        let activePhoneRoomCode = '';
+        let phoneClientId = 'p-' + Math.random().toString(36).slice(2, 9);
+
         function initStudentPhoneBuzzer() {
             const hashPart = window.location.hash || '';
             const match = hashPart.match(/room=([A-Z0-9]+)/i);
-            const roomCode = match ? match[1].toUpperCase() : '';
-            document.getElementById('phone-room-code-label').textContent = roomCode || 'MISSING';
+            activePhoneRoomCode = match ? match[1].toUpperCase() : '';
+            document.getElementById('phone-room-code-label').textContent = activePhoneRoomCode || 'MISSING';
 
-            if (!roomCode || typeof Peer === 'undefined') {
+            if (!activePhoneRoomCode) {
                 document.getElementById('phone-conn-badge').textContent = 'Invalid Room';
                 return;
             }
 
-            if (studentPeer && !studentPeer.destroyed) return;
-            try {
-                studentPeer = new Peer(PEER_CONFIG);
-            } catch (err) {
-                document.getElementById('phone-conn-badge').textContent = 'Sandbox Blocked';
-                return;
+            if (fbStudentEventSource) {
+                try { fbStudentEventSource.close(); } catch (e) {}
             }
 
-            let syncRetryTimer = null;
+            // Register presence in the teacher's room
+            fetch(`${FIREBASE_DB_URL}/rooms/${activePhoneRoomCode}/clients/${phoneClientId}.json`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ joinedAt: Date.now() })
+            }).catch(() => {});
 
-            const connectToHost = () => {
-                try {
-                    studentConn = studentPeer.connect(`jeop-esl-${roomCode}`);
-                } catch (err) {
-                    document.getElementById('phone-conn-badge').textContent = 'Connection Blocked';
-                    return;
-                }
-
-                studentConn.on('open', () => {
-                    const badge = document.getElementById('phone-conn-badge');
-                    badge.textContent = '● Connected';
-                    badge.className = 'px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300 text-xs font-bold';
-                    try { studentConn.send({ type: 'REQUEST_SYNC' }); } catch (e) {}
-
-                    // Keep requesting sync every 1.5s until the team list arrives
-                    if (syncRetryTimer) clearInterval(syncRetryTimer);
-                    syncRetryTimer = setInterval(() => {
-                        const sel = document.getElementById('phone-team-select');
-                        const hasTeams = sel && sel.options.length > 0 && sel.options[0].value !== '';
-                        if (hasTeams || !studentConn || !studentConn.open) {
-                            clearInterval(syncRetryTimer);
-                            syncRetryTimer = null;
-                            return;
-                        }
-                        try { studentConn.send({ type: 'REQUEST_SYNC' }); } catch (e) {}
-                    }, 1500);
-                });
-
-                studentConn.on('data', (data) => {
+            // Do an immediate fetch so teams show up right away
+            fetch(`${FIREBASE_DB_URL}/rooms/${activePhoneRoomCode}/state.json`)
+                .then(r => r.json())
+                .then(data => {
                     if (data && data.type === 'SYNC_BUZZER') {
-                        if (syncRetryTimer) {
-                            clearInterval(syncRetryTimer);
-                            syncRetryTimer = null;
-                        }
+                        const badge = document.getElementById('phone-conn-badge');
+                        badge.textContent = '● Connected';
+                        badge.className = 'px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300 text-xs font-bold';
                         renderStudentPhoneUI(data);
                     }
+                })
+                .catch(() => {});
+
+            // Open live real-time stream for buzzer lock/unlock & Final Jeopardy mode
+            const stateStreamUrl = `${FIREBASE_DB_URL}/rooms/${activePhoneRoomCode}/state.json`;
+            try {
+                fbStudentEventSource = new EventSource(stateStreamUrl);
+
+                fbStudentEventSource.addEventListener('put', (e) => {
+                    try {
+                        const msg = JSON.parse(e.data);
+                        if (msg && msg.data && msg.data.type === 'SYNC_BUZZER') {
+                            const badge = document.getElementById('phone-conn-badge');
+                            badge.textContent = '● Connected';
+                            badge.className = 'px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300 text-xs font-bold';
+                            renderStudentPhoneUI(msg.data);
+                        }
+                    } catch (err) {}
                 });
 
-                studentConn.on('error', (err) => {
-                    const badge = document.getElementById('phone-conn-badge');
-                    badge.textContent = 'Conn Error: ' + (err && err.type ? err.type : 'retry');
-                    badge.className = 'px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400 text-rose-300 text-xs font-bold';
-                });
-
-                studentConn.on('close', () => {
-                    if (syncRetryTimer) {
-                        clearInterval(syncRetryTimer);
-                        syncRetryTimer = null;
-                    }
+                fbStudentEventSource.onerror = () => {
                     const badge = document.getElementById('phone-conn-badge');
                     badge.textContent = 'Reconnecting...';
                     badge.className = 'px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400 text-amber-300 text-xs font-bold';
-                    document.getElementById('phone-giant-buzzer-btn').disabled = true;
-                    setTimeout(connectToHost, 2500);
-                });
-            };
-
-            studentPeer.on('open', connectToHost);
-            studentPeer.on('error', (err) => {
-                const badge = document.getElementById('phone-conn-badge');
-                badge.textContent = 'Peer Error: ' + (err && err.type ? err.type : 'offline');
-                badge.className = 'px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400 text-rose-300 text-xs font-bold';
-            });
-            studentPeer.on('disconnected', () => {
-                if (studentPeer && !studentPeer.destroyed) {
-                    try { studentPeer.reconnect(); } catch (e) {}
-                }
-            });
+                };
+            } catch (err) {
+                document.getElementById('phone-conn-badge').textContent = 'Connection Error';
+            }
         }
 
         function handlePhoneTeamChange(teamId) {
             selectedPhoneTeamId = teamId;
             const btn = document.getElementById('phone-giant-buzzer-btn');
-            if (btn && studentConn && studentConn.open && teamId) {
+            if (btn && activePhoneRoomCode && teamId) {
                 btn.disabled = false;
             }
         }
@@ -2876,17 +2841,21 @@
         }
 
         function sendMobileBuzz() {
-            if (!studentConn || !studentConn.open || !selectedPhoneTeamId) return;
+            if (!activePhoneRoomCode || !selectedPhoneTeamId) return;
             soundFX.playStudentBuzz();
             if (navigator.vibrate) {
                 try { navigator.vibrate(120); } catch (e) {}
             }
             const playerName = document.getElementById('phone-player-name')?.value || '';
-            studentConn.send({
-                type: 'BUZZ',
-                teamId: selectedPhoneTeamId,
-                playerName
-            });
+            fetch(`${FIREBASE_DB_URL}/rooms/${activePhoneRoomCode}/buzz.json`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    teamId: selectedPhoneTeamId,
+                    playerName,
+                    ts: Date.now()
+                })
+            }).catch(() => {});
         }
 
         function setupPhoneDrawingCanvas() {
@@ -2963,7 +2932,7 @@
         }
 
         function submitPhoneFinalAnswer() {
-            if (!studentConn || !studentConn.open || !selectedPhoneTeamId) {
+            if (!activePhoneRoomCode || !selectedPhoneTeamId) {
                 showToast('Not connected to teacher room.');
                 return;
             }
@@ -2976,20 +2945,24 @@
                 try { navigator.vibrate([80, 50, 80]); } catch (e) {}
             }
 
-            studentConn.send({
-                type: 'SUBMIT_FINAL',
-                teamId: selectedPhoneTeamId,
-                wager: wagerVal,
-                drawingDataUrl
+            fetch(`${FIREBASE_DB_URL}/rooms/${activePhoneRoomCode}/finalSubmissions/${selectedPhoneTeamId}.json`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    wager: wagerVal,
+                    drawingDataUrl,
+                    ts: Date.now()
+                })
+            }).then(() => {
+                const pill = document.getElementById('phone-fj-status-pill');
+                if (pill) {
+                    pill.textContent = '✓ Sent to Teacher!';
+                    pill.className = 'text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300';
+                }
+            }).catch(() => {
+                showToast('Failed to send answer.');
             });
-
-            const pill = document.getElementById('phone-fj-status-pill');
-            if (pill) {
-                pill.textContent = '✓ Sent to Teacher!';
-                pill.className = 'text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400 text-emerald-300';
-            }
         }
-
         // =========================================================================
         // 11. AUDIO, JSON EXPORT/IMPORT & MODAL UTILITIES
         // =========================================================================
